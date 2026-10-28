@@ -20,7 +20,7 @@
 -- against an encrypted column rejects every insert) but NOT on `title`/`notes`.
 -- The same is why the date columns can carry a `date()` round-trip CHECK.
 CREATE TABLE IF NOT EXISTS app_appointments__appointments (
-  id               TEXT PRIMARY KEY,
+  id               TEXT NOT NULL PRIMARY KEY,
   -- The member the appointment is FOR. Deliberately NOT the row policy's owner
   -- column: `owner_or_visibility` forces its owner column to the caller on
   -- INSERT, which would silently rewrite "Sam's dentist" into the parent's own.
@@ -105,7 +105,7 @@ CREATE INDEX IF NOT EXISTS app_appointments__appointments_source_event_idx
 -- that key is declared, a DELETE of an appointment must be sent as a SINGLE
 -- statement — the batch form is refused outright.
 CREATE TABLE IF NOT EXISTS app_appointments__visits (
-  id             TEXT PRIMARY KEY,
+  id             TEXT NOT NULL PRIMARY KEY,
   appointment_id TEXT NOT NULL
                    REFERENCES app_appointments__appointments(id) ON DELETE CASCADE,
   visit_date     TEXT NOT NULL                       -- YYYY-MM-DD household-local
