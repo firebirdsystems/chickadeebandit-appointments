@@ -21,13 +21,14 @@
     "requires_approval": false
   },
   "required_capabilities": ["cron", "email"],
-  "db_plaintext_columns": ["kind", "remind_scope", "visibility", "status", "scheduled_time", "interval_months", "lead_days", "remind"],
+  "db_plaintext_columns": ["kind", "remind_scope", "visibility", "status", "scheduled_time", "interval_months", "lead_days", "remind", "adults_share"],
   "row_policies": {
     "appointments": {
       "kind": "owner_or_visibility",
       "member_column": "created_by",
-      "visibility_column": "visibility",
+      "visibility_column": "audience",
       "everyone_values": ["household"],
+      "adult_values": ["adults"],
       "write_visibility_scoped": true,
       "delete_adult_only": true,
       "column_write_acls": {
@@ -45,6 +46,9 @@
         "remind": { "writable_by": ["adult"] },
         "remind_scope": { "writable_by": ["adult"] },
         "visibility": { "writable_by": ["adult_owner"] },
+        "adults_share": { "writable_by": ["adult_owner"] },
+        "audience": { "writable_by": [] },
+        "remind_to_book": { "writable_by": [] },
         "created_by": { "writable_by": [], "actions": ["update"] },
         "status": { "writable_by": ["adult"] },
         "notes": { "writable_by": ["adult"] }
@@ -75,7 +79,7 @@
   },
   "preload": {
     "appointments": {
-      "sql": "SELECT id, person_id, kind, title, provider_name, provider_phone, provider_url, interval_months, next_due_date, scheduled_date, scheduled_time, lead_days, remind, remind_scope, visibility, status, notes, last_reminded_at, created_by, created_at, updated_at FROM app_appointments__appointments WHERE status = 'active' ORDER BY (next_due_date = ''), next_due_date, id LIMIT 500"
+      "sql": "SELECT id, person_id, kind, title, provider_name, provider_phone, provider_url, interval_months, next_due_date, scheduled_date, scheduled_time, lead_days, remind, remind_scope, visibility, adults_share, status, notes, last_reminded_at, created_by, created_at, updated_at FROM app_appointments__appointments WHERE status = 'active' ORDER BY (next_due_date = ''), next_due_date, id LIMIT 500"
     },
     "recent_visits": {
       "sql": "SELECT id, appointment_id, visit_date, outcome, notes, logged_by, created_at FROM app_appointments__visits ORDER BY visit_date DESC, id DESC LIMIT 200"
@@ -138,7 +142,7 @@
     "date_column": "next_due_date",
     "lead_days_column": "lead_days",
     "default_lead_days": 26,
-    "enabled_column": "remind",
+    "enabled_column": "remind_to_book",
     "title_column": "title",
     "kind_column": "kind",
     "owner_column": "person_id",

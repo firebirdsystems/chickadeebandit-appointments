@@ -23,13 +23,17 @@ Every appointment carries two distinct dates and the app keeps them apart.
 
 | Column | Means | Reminder? |
 |---|---|---|
-| `next_due_date` | when the cadence says the next visit is due | **Yes** — `date_reminders` anchors here; the lead time is "time to book" |
+| `next_due_date` | when the cadence says the next visit is due | **Yes, until a slot is booked** — `date_reminders` anchors here; the lead time is "time to book" |
 | `scheduled_date` (+ `scheduled_time`) | the booked slot, once it exists | No email — it goes to the **calendar**, via a suggested automation |
 
 `date_reminders` takes exactly one anchor column, and the *booking* reminder is
 the one that saves a missed check-up. The day-of reminder is the calendar's job.
 Keeping them apart is also what stops a booked-but-not-yet-due appointment from
 emailing twice.
+
+The hub's on/off switch for the email is `remind_to_book`, a generated column.
+It's on when `remind` is on and no slot is booked. `remind` itself doesn't
+change, so clearing the booking brings back the household's choice.
 
 Logging a visit **rolls** `next_due_date` forward from the visit date, clears
 the booking, and clears the reminder stamp. Past dates never remind (the hub
@@ -45,12 +49,14 @@ Health data, so the private lane is the point. `appointments` is
 {
   "kind": "owner_or_visibility",
   "member_column": "created_by",        // NOT person_id — see below
-  "visibility_column": "visibility",    // household | private
+  "visibility_column": "audience",      // household | adults | private (generated)
+  "adult_values": ["adults"],
   "everyone_values": ["household"],
   "write_visibility_scoped": true,      // you may write exactly what you may read
   "delete_adult_only": true,
   "column_write_acls": { /* every content column → writable_by: ["adult"];
-                            visibility → ["adult_owner"]; created_by → nobody */ },
+                            visibility, adults_share → ["adult_owner"];
+                            audience, created_by → nobody */ },
   "max_rows": 2000
 }
 ```
@@ -73,17 +79,18 @@ Three things about that shape are load-bearing, and each is proved in
   not an error**, so every write in `src/index.html` goes through
   `assertChanged()` and treats zero as a failure — rolling the optimistic row
   back and publishing nothing. This is reachable with no attacker at all: the
-  other parent turns a shared appointment private, or deletes it, between this
+  other parent makes a shared appointment "Only me", or deletes it, between this
   browser's last load and its next write.
 - **"Adults manage, kids read" is not a policy kind.** No `owner_or_visibility`
   flag expresses it: `write_privileged_only` means *a configured hub group*, not
   adults, and with no group configured the hub grants that bypass to nobody, so
   declaring it would lock everyone out. Instead every content column carries
   `column_write_acls: { writable_by: ["adult"] }` and DELETE carries
-  `delete_adult_only`. Two columns are narrower. `visibility` is
-  `["adult_owner"]`: "private" means its creator alone, so only the adult who
-  added a row chooses it, and an UPDATE by anyone else that names the column
-  returns `changed: 0`. `created_by` is writable by nobody on UPDATE, so no
+  `delete_adult_only`. Some columns are narrower. `visibility` and
+  `adults_share` are `["adult_owner"]`: "private" means its creator alone, so
+  only the adult who added a row chooses who sees it, and an UPDATE by anyone
+  else that names either column returns `changed: 0`. Nobody writes `audience`,
+  which SQLite works out. `created_by` is writable by nobody on UPDATE, so no
   one can make a row their own first. A row whose creator has left the
   household keeps the visibility it had. A column added to the schema later without an ACL entry
   is writable by a child — `__tests__/manifest.test.mjs` walks the migration and
@@ -106,16 +113,49 @@ whoever logged it, and would freeze permanently once that member left.
 that belongs in a classroom roster or on a shared wall screen. No `ai_access`
 either — apps are invisible to MCP unless they opt in, and this one does not.
 
+### "Adults only"
+
+"Adults only" shows a row to every adult in the household and hides it from
+children and guests, including the child it's for. It's stored as
+`visibility = 'private'` with `adults_share = 1`. The row policy reads a
+generated column, `audience`, that combines the two
+(`migrations/002_adults_only.sql`).
+
+It isn't a third `visibility` value because that column's CHECK allows only two,
+and the hub doesn't allow the table rebuild needed to change it. A separate
+`audience` column that the app wrote would be unsafe. A page still open on the
+old version writes `visibility` alone, so a row it made private would stay
+visible to the household. With the generated column, any check that uses only
+`visibility`, such as the calendar gate, treats an adults-only row as private.
+
+Unlike an "Only me" row, an adults-only row accepts another adult's save. Their
+page may still think the row is shared, so after a save or a logged visit
+`confirmShared()` reads its current visibility before anything is published. If
+the row is no longer shared, or the read fails, nothing is published. A change
+made between that read and the publish is accepted. So is a page still open on
+the old version, which doesn't have this check.
+
+A page still open on the old version has one more accepted gap: if a row is already "Adults only", a page still open
+on the old version shows it as "Only me", and saving it there keeps it
+"Adults only". That page also can't clear `adults_share`, so a row it changes to
+"Everyone" and then back to "Only me" is "Adults only" again. Other adults can
+then see a row its creator meant to hide from them, but children and guests
+can't. After a reload, the page shows the row as "Adults only", and its creator
+can choose "Only me" again.
+
 ### `remind_scope` vs `visibility`
 
 Two different questions, kept in two columns. `visibility` decides who can *see*
-the row; `remind_scope` decides who the *email* reaches. A teen's therapy
-appointment can be household-visible while only they are emailed, or private and
-still emailed. `date_reminders` reads `remind_scope` and `person_id`, never
-`visibility`.
+the row; `remind_scope` picks who the *email* could go to. `date_reminders`
+reads `remind_scope` and `person_id`, never `visibility`. The hub then leaves
+out guests and **anyone the row policy doesn't let read the row**. A teen's
+therapy appointment can be household-visible while only they are emailed. An
+adults-only row set to "Everyone with an email" emails only the adults. If it's
+set to "Only the person it's for" and that person is a child, nobody is emailed.
 
-`remind_scope` defaults to `household`, which means **a child's appointment
-emails the child too** if they have an address on the roster. The protocol has
+`remind_scope` defaults to `household`, which means **a child's
+household-visible appointment emails the child too** if they have an address on
+the roster. The protocol has
 no third "adults" scope value — the choice today is owner-only or everyone — so
 the default is the widest one and a parent narrows it per row. A third scope
 value would be a protocol change and is deliberately not special-cased here.
@@ -285,8 +325,11 @@ call site.
 
 `appointment.cancelled` is the single deliberate exception, and skips the gate
 for the opposite reason: a row that has just *become* private is exactly when
-the entry standing on the household calendar has to come down. It carries only
-what the calendar already published.
+the entry standing on the household calendar has to come down. In that case it
+leaves out the title and person, because the same save may have changed them.
+Calendar stops showing the entry, and the household can no longer read it. If
+the request fails, the app says the old entry may still be there. It doesn't
+retry.
 
 Ship the retraction rule alongside either announcement rule, or an entry
 outlives the appointment it was made for.

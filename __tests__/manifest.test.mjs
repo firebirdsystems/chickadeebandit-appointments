@@ -2,11 +2,12 @@ import { readFileSync } from "fs";
 import { fileURLToPath } from "url";
 import { dirname, join } from "path";
 import { describe, it, expect } from "vitest";
-import { KINDS, REMIND_SCOPES, VISIBILITIES, DEFAULT_LEAD_DAYS, maxLeadDays, clampLeadDays } from "../src/logic.js";
+import { KINDS, REMIND_SCOPES, VISIBILITIES, audienceColumns, audienceOf, DEFAULT_LEAD_DAYS, maxLeadDays, clampLeadDays } from "../src/logic.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const manifest = JSON.parse(readFileSync(join(__dirname, "../manifest.json"), "utf-8"));
 const migration = readFileSync(join(__dirname, "../migrations/001_init.sql"), "utf-8");
+const adultsOnly = readFileSync(join(__dirname, "../migrations/002_adults_only.sql"), "utf-8");
 const indexHtml = readFileSync(join(__dirname, "../src/index.html"), "utf-8");
 
 /** Mirrors the hub's `shouldSkipEncrypt`: a column is plaintext if it carries a
@@ -25,7 +26,7 @@ const isPlaintext = (col) =>
  *  because a form value arrives as a string: one `remind: "1"` reaching the
  *  codec would be stored as ciphertext and `remind = 1` would then match
  *  nothing, silencing that row's reminder forever with nothing to report it. */
-const INTEGER_COLUMNS = new Set(["interval_months", "lead_days", "remind"]);
+const INTEGER_COLUMNS = new Set(["interval_months", "lead_days", "remind", "adults_share", "remind_to_book"]);
 
 /** Columns of one CREATE TABLE in migrations/001_init.sql. */
 function columnsOf(table) {
@@ -39,7 +40,10 @@ function columnsOf(table) {
     .filter((c) => /^[a-z_]+$/.test(c));
 }
 
-const APPT_COLUMNS = columnsOf("app_appointments__appointments");
+const ADDED_COLUMNS = [...adultsOnly.matchAll(/ADD COLUMN (\w+)/g)].map((m) => m[1]);
+/** Worked out by SQLite, so nobody writes it. */
+const GENERATED_COLUMNS = new Set(["audience", "remind_to_book"]);
+const APPT_COLUMNS = [...columnsOf("app_appointments__appointments"), ...ADDED_COLUMNS];
 const VISIT_COLUMNS = columnsOf("app_appointments__visits");
 
 describe("manifest.json", () => {
@@ -116,7 +120,9 @@ describe("row policies", () => {
     // -write or wipe it.
     expect(appts.write_visibility_scoped).toBe(true);
     expect(appts.everyone_values).toEqual(["household"]);
-    expect(appts.visibility_column).toBe("visibility");
+    expect(appts.adult_values).toEqual(["adults"]);
+    // The generated column, so a save that knows only `visibility` stays private.
+    expect(appts.visibility_column).toBe("audience");
   });
 
   it("lets only the adult who added a row change who sees it, and nobody change who added it", () => {
@@ -125,6 +131,8 @@ describe("row policies", () => {
     // private (hiding it from the household, themselves included), and with
     // created_by unguarded could first make the row their own.
     expect(appts.column_write_acls.visibility).toEqual({ writable_by: ["adult_owner"] });
+    expect(appts.column_write_acls.adults_share).toEqual({ writable_by: ["adult_owner"] });
+    expect(appts.column_write_acls.audience).toEqual({ writable_by: [] });
     expect(appts.column_write_acls.created_by).toEqual({ writable_by: [], actions: ["update"] });
   });
 
@@ -146,9 +154,10 @@ describe("row policies", () => {
     const structural = new Set(["id", "created_by", "created_at", "updated_at", "last_reminded_at", "source_event_id"]);
     for (const col of APPT_COLUMNS) {
       if (structural.has(col)) continue;
-      // `visibility` is narrower still: the adult who added the row, alone.
-      expect(appts.column_write_acls[col], `appointments.${col} has no write ACL`)
-        .toEqual({ writable_by: [col === "visibility" ? "adult_owner" : "adult"] });
+      // Who sees it is narrower still: the adult who added the row, alone.
+      const writers = GENERATED_COLUMNS.has(col) ? []
+        : [["visibility", "adults_share"].includes(col) ? "adult_owner" : "adult"];
+      expect(appts.column_write_acls[col], `appointments.${col} has no write ACL`).toEqual({ writable_by: writers });
     }
     const visitStructural = new Set(["id", "logged_by", "created_at"]);
     for (const col of VISIT_COLUMNS) {
@@ -223,7 +232,7 @@ describe("encryption", () => {
   });
 
   it("declares every column SQL compares or sorts on", () => {
-    for (const col of ["kind", "remind_scope", "visibility", "status", "scheduled_time"]) {
+    for (const col of ["kind", "remind_scope", "visibility", "adults_share", "audience", "status", "scheduled_time"]) {
       expect(isPlaintext(col), `${col} must be plaintext`).toBe(true);
     }
   });
@@ -248,7 +257,16 @@ describe("encryption", () => {
     const scopes = /CHECK \(remind_scope IN \(([\s\S]*?)\)\)/.exec(migration)[1].match(/'(\w+)'/g).map((s) => s.slice(1, -1));
     expect(scopes.sort()).toEqual(REMIND_SCOPES.map((r) => r.value).sort());
     const vis = /CHECK \(visibility IN \(([\s\S]*?)\)\)/.exec(migration)[1].match(/'(\w+)'/g).map((s) => s.slice(1, -1));
-    expect(vis.sort()).toEqual(VISIBILITIES.map((v) => v.value).sort());
+    // "Adults only" is a private row with adults_share set, so each choice must
+    // save values the columns accept and read back as itself.
+    for (const { value } of VISIBILITIES) {
+      const stored = audienceColumns(value);
+      expect(vis).toContain(stored.visibility);
+      expect([0, 1]).toContain(stored.adults_share);
+      expect(audienceOf(stored)).toBe(value);
+    }
+    expect(adultsOnly).toMatch(/CASE WHEN visibility = 'private' AND adults_share = 1 THEN 'adults' ELSE visibility END/);
+    for (const v of manifest.row_policies.appointments.adult_values) expect(VISIBILITIES.map((o) => o.value)).toContain(v);
     // everyone_values must name a value the column can actually hold.
     for (const v of manifest.row_policies.appointments.everyone_values) expect(vis).toContain(v);
     for (const v of manifest.date_reminders.everyone_values) expect(scopes).toContain(v);
@@ -265,6 +283,11 @@ describe("date_reminders", () => {
     expect(dr.date_column).toBe("next_due_date");
     expect(dr.month_column).toBeUndefined();
     expect(dr.day_column).toBeUndefined();
+  });
+
+  it("stays quiet while a slot is booked, without saving over the reminder choice", () => {
+    expect(dr.enabled_column).toBe("remind_to_book");
+    expect(adultsOnly).toMatch(/CASE WHEN remind = 1 AND scheduled_date = '' THEN 1 ELSE 0 END/);
   });
 
   it("every column the hub compares on is plaintext and exists", () => {

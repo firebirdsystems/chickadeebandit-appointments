@@ -129,7 +129,8 @@ import {
   formatTime, addMonths, rollForwardDate, clampLeadDays, leadChoicesFor, remindOnDate,
   wantsBookingNudge, announcesBooking, isAnnounceable, nudgeRetractionReason, nudgeInputsChanged, bookingChanged,
   reviewTitle, bookingTitle, eventSummary, needsBooking, sortedAppointments,
-  lastVisitByAppointment, canManage as _canManage, canChooseVisibility, writableColumns, searchableFields,
+  lastVisitByAppointment, canManage as _canManage, canChooseVisibility, canSeeAppointment, writableColumns, searchableFields,
+  audienceOf, audienceColumns, reminderHiddenFromPerson,
 } from "./logic.js";
 
 const CONTEXT = window.__CONTEXT_URL ?? "";
@@ -149,9 +150,9 @@ const db = createDbHelper(DB);
  * was never stored — and, worse here, goes on to publish a calendar retraction
  * for a row it did not actually change.
  *
- * It is reachable without any attack: the other parent turns a shared
- * appointment private, or deletes it, between this browser's last load and this
- * write. So every write in this file checks `changed` and treats zero as a
+ * It is reachable without any attack: the other parent makes a shared
+ * appointment "Only me", or deletes it, between this browser's last load and
+ * this write. ("Adults only" is different: the write lands. See confirmShared.) So every write in this file checks `changed` and treats zero as a
  * failure, which rolls the optimistic row back and publishes nothing.
  */
 const NOT_YOURS = "That appointment changed or became private somewhere else — nothing was saved. Reload to see it as it is now.";
@@ -185,14 +186,14 @@ function assertChanged(result, message = NOT_YOURS) {
  * appointment is fetched only when someone opens it.
  */
 const READ_APPOINTMENTS =
-  "SELECT id, person_id, kind, title, provider_name, provider_phone, provider_url, interval_months, next_due_date, scheduled_date, scheduled_time, lead_days, remind, remind_scope, visibility, status, notes, last_reminded_at, created_by, created_at, updated_at FROM app_appointments__appointments WHERE status = 'active' ORDER BY (next_due_date = ''), next_due_date, id LIMIT 500";
+  "SELECT id, person_id, kind, title, provider_name, provider_phone, provider_url, interval_months, next_due_date, scheduled_date, scheduled_time, lead_days, remind, remind_scope, visibility, adults_share, status, notes, last_reminded_at, created_by, created_at, updated_at FROM app_appointments__appointments WHERE status = 'active' ORDER BY (next_due_date = ''), next_due_date, id LIMIT 500";
 const READ_RECENT_VISITS =
   "SELECT id, appointment_id, visit_date, outcome, notes, logged_by, created_at FROM app_appointments__visits ORDER BY visit_date DESC, id DESC LIMIT 200";
 
 const APPOINTMENT_COLUMNS = [
   "person_id", "kind", "title", "provider_name", "provider_phone", "provider_url",
   "interval_months", "next_due_date", "scheduled_date", "scheduled_time",
-  "lead_days", "remind", "remind_scope", "visibility", "status", "notes",
+  "lead_days", "remind", "remind_scope", "visibility", "adults_share", "status", "notes",
 ];
 
 /**
@@ -212,9 +213,19 @@ async function publishEvent(type, subjectId, payload = {}) {
   if (!res.ok) throw new Error(`Publish failed (${res.status})`);
 }
 
+const NOT_NOTIFIED = "Saved. Couldn't notify other apps — a calendar entry may be missing.";
+// A failed retraction is the other way round: the old entry is still there, and
+// may show something that has since been made private.
+const NOT_REMOVED = "Couldn't take the old entry off the calendar. Check the calendar, and delete it if it's still there.";
+
 async function publishSafely(type, subjectId, payload) {
   try { await publishEvent(type, subjectId, payload); }
-  catch { error = "Saved. Couldn't notify other apps — a calendar entry may be missing."; render(); }
+  catch {
+    // One save can do both. The entry that should be gone matters more.
+    if (type === "appointment.cancelled") error = NOT_REMOVED;
+    else if (error !== NOT_REMOVED) error = NOT_NOTIFIED;
+    render();
+  }
 }
 
 /* ── State ─────────────────────────────────────────────────────────────────── */
@@ -304,7 +315,7 @@ async function loadArchived() {
   if (!DB) return;
   try {
     const res = await db(
-      "SELECT id, person_id, kind, title, provider_name, provider_phone, provider_url, interval_months, next_due_date, scheduled_date, scheduled_time, lead_days, remind, remind_scope, visibility, status, notes, last_reminded_at, created_by, created_at, updated_at FROM app_appointments__appointments WHERE status = 'archived' ORDER BY (next_due_date = ''), next_due_date, id LIMIT 200",
+      "SELECT id, person_id, kind, title, provider_name, provider_phone, provider_url, interval_months, next_due_date, scheduled_date, scheduled_time, lead_days, remind, remind_scope, visibility, adults_share, status, notes, last_reminded_at, created_by, created_at, updated_at FROM app_appointments__appointments WHERE status = 'archived' ORDER BY (next_due_date = ''), next_due_date, id LIMIT 200",
     );
     // Merged into the one list every other code path already reads, deduped by
     // id: a row archived earlier in this session is already here with its local
@@ -428,10 +439,47 @@ async function announceFor(appt, type, payload) {
   await publishSafely(type, appt.id, payload);
 }
 
-async function announceDueSoon(appt) {
+/** Who can see a row now, as stored. Undefined if this member no longer can. */
+async function readAudience(id) {
+  const res = await db("SELECT visibility, adults_share FROM app_appointments__appointments WHERE id = ?", [id]);
+  return res.rows?.[0];
+}
+
+/**
+ * Whether an appointment this page shows as shared still is. Asked after a
+ * save and before anything is published: `false` means publish nothing.
+ *
+ * The page may not know. Its creator can make a row "Adults only" after this
+ * page loaded it, and another adult's save still lands, because adults may
+ * write those rows. Publishing from this page's copy would put the details
+ * back on the shared calendar. (An "Only me" row refuses their save instead.)
+ *
+ * A row that isn't shared is brought up to date on screen. Its creator's own
+ * save already took its calendar entry down. If the read fails, nothing is
+ * published, retractions included: the row may well still be shared.
+ */
+async function confirmShared(appt) {
+  if (!DB || !isAnnounceable(appt)) return true;
+  let current;
+  try { current = await readAudience(appt.id); }
+  catch { error = NOT_NOTIFIED; render(); return false; }
+  if (isAnnounceable(current)) return true;
+  appointments = current
+    ? appointments.map((a) => (a.id === appt.id ? { ...a, ...current } : a))
+    : appointments.filter((a) => a.id !== appt.id);
+  render();
+  return false;
+}
+
+async function announceDueSoon(appt, prev) {
   if (!wantsBookingNudge(appt)) return;
   const remindOn = remindOnDate(appt.next_due_date, appt.lead_days, appt.interval_months, hubDay());
-  if (!remindOn) return;
+  if (!remindOn) {
+    // Already past due, so there is no day to put it on. An entry for the
+    // earlier date may still be there.
+    if (wantsBookingNudge(prev)) await announceCancelled(appt, bookRef(appt.id), "past_due");
+    return;
+  }
   await announceFor(appt, "appointment.due_soon", {
     source_ref_id: bookRef(appt.id),
     title: appt.title,
@@ -468,12 +516,13 @@ async function announceBooked(appt) {
  *  The one publish NOT routed through announceFor, deliberately: the row may
  *  have just become private, and that is exactly when the entry standing on the
  *  household calendar has to come down. Gating this on visibility would strand
- *  it there forever. It carries only what the calendar already published. */
+ *  it there forever. When the row has become private it carries no title or
+ *  person: the same save may have changed them, and the calendar finds its
+ *  entry by `source_ref_id` alone. */
 async function announceCancelled(appt, ref, reason) {
   await publishSafely("appointment.cancelled", appt.id, {
     source_ref_id: ref,
-    title: appt.title,
-    person_id: appt.person_id,
+    ...(reason === "private" ? {} : { title: appt.title, person_id: appt.person_id }),
     reason,
   });
 }
@@ -481,9 +530,10 @@ async function announceCancelled(appt, ref, reason) {
 /** Publish whatever this edit calls for — the booking nudge, the booked slot,
  *  or the retraction of either. */
 async function syncAnnouncements(prev, next) {
+  if (prev && !(await confirmShared(next))) return;
   const reason = nudgeRetractionReason(prev, next);
   if (reason) await announceCancelled(next, bookRef(next.id), reason);
-  else if (nudgeInputsChanged(prev, next)) await announceDueSoon(next);
+  else if (nudgeInputsChanged(prev, next)) await announceDueSoon(next, prev);
 
   // `announcesBooking` folds in visibility, so turning a booked row private
   // retracts its slot entry and turning it back announces afresh. The `!hadSlot`
@@ -516,11 +566,13 @@ async function saveAppointment(fields, existingId, form, draftId) {
     // on screen to say so. Clearing cannot double-send; the hub's per-recipient
     // send log still holds the previous occurrence.
     const dueMoved = String(prev.next_due_date ?? "") !== String(fields.next_due_date ?? "");
-    // `visibility` is its creator's column alone (writable_by ["adult_owner"]).
-    // Named in anyone else's UPDATE it would make the hub change no row at all,
-    // so their edit leaves it out and keeps what is stored.
+    // Who sees it is its creator's choice alone, in `visibility` and
+    // `adults_share` (writable_by ["adult_owner"]). Either one named in anyone
+    // else's UPDATE would make the hub change no row at all, so their edit
+    // leaves both out and keeps what is stored.
     const columns = writableColumns(APPOINTMENT_COLUMNS, prev, me);
-    const saved = { ...prev, ...fields, visibility: columns.includes("visibility") ? fields.visibility : prev.visibility, updated_at: now };
+    const saved = { ...prev, ...fields, updated_at: now };
+    if (!columns.includes("visibility")) Object.assign(saved, { visibility: prev.visibility, adults_share: prev.adults_share });
     if (dueMoved) saved.last_reminded_at = null;
     // The form stays open until the hub has the edit: a refused save leaves
     // what was typed in place to send again (see saveFailed).
@@ -662,6 +714,7 @@ async function logVisit(apptId, { visitDate, outcome, notes }, form, draftId) {
 }
 
 async function announceVisit(prev, rolled, { visitDate, outcome }) {
+  if (!(await confirmShared(prev))) return;
   const apptId = prev.id;
   // Announced about `prev`, not `rolled`: same row, and prev is what the
   // visit actually happened against. A private appointment publishes nothing —
@@ -677,7 +730,7 @@ async function announceVisit(prev, rolled, { visitDate, outcome }) {
   // The booked slot is gone (it was attended) and the due date moved, so both
   // entries need updating: retract the old booking, announce the new cadence.
   if (announcesBooking(prev)) await announceCancelled(rolled, slotRef(apptId), "attended");
-  if (wantsBookingNudge(rolled)) await announceDueSoon(rolled);
+  if (wantsBookingNudge(rolled)) await announceDueSoon(rolled, prev);
   else if (wantsBookingNudge(prev)) await announceCancelled(rolled, bookRef(apptId), "completed");
 }
 
@@ -709,7 +762,8 @@ function renderAppointment(a) {
       </div>
       <div class="row-side">
         ${duePill(a)}
-        ${a.visibility === "private" ? `<span class="pill private" data-testid="appt-private">Private</span>` : ""}
+        ${audienceOf(a) === "private" ? `<span class="pill private" data-testid="appt-private">Private</span>` : ""}
+        ${audienceOf(a) === "adults" ? `<span class="pill private" data-testid="appt-adults">Adults only</span>` : ""}
         ${canManage() ? `
           <span>
             <button class="edit-link" data-testid="log-visit" data-log="${esc(a.id)}">Log visit</button>
@@ -857,10 +911,13 @@ function openEditor(existing, prefill = null) {
       .sort((x, y) => x - y)
       .map((n) => `<option value="${esc(n)}" ${interval === n ? "selected" : ""}>Every ${esc(n === 12 ? "year" : n === 24 ? "2 years" : `${n} month${n === 1 ? "" : "s"}`)}</option>`),
   ].join("");
-  const scopeOptions = REMIND_SCOPES.map((r) => `<option value="${r.value}" ${(a?.remind_scope ?? "household") === r.value ? "selected" : ""}>${esc(r.label)}</option>`).join("");
+  const scope = a?.remind_scope ?? seed.remind_scope ?? "household";
+  const scopeOptions = REMIND_SCOPES.map((r) => `<option value="${r.value}" ${scope === r.value ? "selected" : ""}>${esc(r.label)}</option>`).join("");
   // `vis`, not `v`: `v` is a visit row everywhere else in this file, and the
   // XSS scanner in __tests__/manifest.test.mjs reads that name as DB-valued.
-  const visOptions = VISIBILITIES.map((vis) => `<option value="${vis.value}" ${(a?.visibility ?? "household") === vis.value ? "selected" : ""}>${esc(vis.label)}</option>`).join("");
+  const audience = a ? audienceOf(a) : (seed.audience ?? "household");
+  const creatorId = a?.created_by ?? me.id;
+  const visOptions = VISIBILITIES.map((vis) => `<option value="${vis.value}" ${audience === vis.value ? "selected" : ""}>${esc(vis.label)}</option>`).join("");
   openModal(`
     <h2>${a ? "Edit appointment" : "Add appointment"}</h2>
     <form class="form" id="appt-form" data-testid="appt-form">
@@ -892,7 +949,7 @@ function openEditor(existing, prefill = null) {
           ? `<select id="f-visibility" data-testid="field-visibility">${visOptions}</select>`
           // Not this member's to change: shown as it stands, so the form still
           // has the value its notes are worked out from.
-          : `<input type="hidden" id="f-visibility" value="${esc(a?.visibility ?? "household")}" /><p class="muted tiny" style="margin:0" data-testid="visibility-fixed">${esc(VISIBILITIES.find((vis) => vis.value === (a?.visibility ?? "household"))?.label ?? "")}. ${memberMap.has(a?.created_by)
+          : `<input type="hidden" id="f-visibility" value="${esc(audience)}" /><p class="muted tiny" style="margin:0" data-testid="visibility-fixed">${esc(VISIBILITIES.find((vis) => vis.value === audience)?.label ?? "")}. ${memberMap.has(a?.created_by)
             ? `Only ${esc(memberMap.get(a.created_by).name)} can change this.`
             // "Private" means its creator alone, so with them gone it would
             // hide the row from everyone. Nobody is left to choose it.
@@ -904,7 +961,7 @@ function openEditor(existing, prefill = null) {
           </select>
         </div>
       </div>
-      <p class="muted tiny" style="margin-top:-4px" id="lead-note" data-testid="lead-note">${esc(leadNote(a?.visibility ?? "household", a?.remind_scope ?? "household", person))}</p>
+      <p class="muted tiny" style="margin-top:-4px" id="lead-note" data-testid="lead-note">${esc(leadNote(audience, scope, person, creatorId))}</p>
       <div class="field"><label for="f-notes">Notes</label><textarea id="f-notes" data-testid="field-notes">${esc(a?.notes ?? "")}</textarea></div>
       <div class="error" data-form-error data-testid="modal-error" role="alert" hidden></div>
       <div class="modal-actions">
@@ -941,6 +998,7 @@ function openEditor(existing, prefill = null) {
       modalEl.querySelector("#f-visibility")?.value,
       modalEl.querySelector("#f-scope")?.value,
       modalEl.querySelector("#f-person")?.value,
+      creatorId,
     );
   };
   for (const id of ["#f-visibility", "#f-scope", "#f-person"]) {
@@ -998,7 +1056,7 @@ function openEditor(existing, prefill = null) {
       // lead time last chosen instead of silently resetting.
       lead_days: clampLeadDays(leadValue === "off" ? (a?.lead_days ?? DEFAULT_LEAD_DAYS) : leadValue, interval),
       remind_scope: document.getElementById("f-scope").value,
-      visibility: document.getElementById("f-visibility").value,
+      ...audienceColumns(document.getElementById("f-visibility").value),
       status,
       notes: document.getElementById("f-notes").value.trim(),
     }, a?.id ?? null, form, draftId).catch((err) => saveThrew(err, form));
@@ -1021,11 +1079,23 @@ function openEditor(existing, prefill = null) {
  *    `on_no_recipients` is "skip", deliberately — the fallback would widen a
  *    private health reminder to every adult, including one forbidden from
  *    reading the row. So the app says so rather than letting it vanish.
+ *  - A reminder for **a person who can't see the appointment** (a child, on an
+ *    adults-only one) reaches nobody either: the hub emails only people who can
+ *    read the row. Changing who it goes to fixes that, if anyone else can.
  */
-function leadNote(visibility, scope, personId) {
+function leadNote(audience, scope, personId, creatorId) {
   const parts = [];
-  parts.push(visibility === "private"
+  const person = memberMap.get(personId);
+  const row = { ...audienceColumns(audience), remind_scope: scope, created_by: creatorId };
+  const hiddenFromPerson = !!person && !canSeeAppointment(row, person);
+  if (audience === "adults") {
+    parts.push("All adults in the household can see this. Children and guests can't.");
+    if (hiddenFromPerson) parts.push(`${person.name} won't see it, even though it's for them.`);
+  }
+  parts.push(audience === "private"
     ? "Kept off the shared calendar: a private appointment publishes nothing to other apps."
+    : audience === "adults"
+    ? "Kept off the shared calendar: an adults-only appointment publishes nothing to other apps."
     : "Publishes a booking reminder other apps can act on — enable the Calendar automation in Settings to see it there.");
   if (!reminderStatus) return parts.join(" ");
   if (!reminderStatus.entitled) {
@@ -1034,13 +1104,40 @@ function leadNote(visibility, scope, personId) {
   }
   // `hasEmail` is absent on an older hub, and absent is not false — only warn
   // when the roster actually said no.
-  const person = memberMap.get(personId);
-  if (scope === "private" && person && person.hasEmail === false) {
+  if (reminderHiddenFromPerson(row, person)) {
+    parts.push(`${person.name} can't see this appointment, so this reminder would reach nobody. To send it, choose "Everyone with an email". Only people who can see it will get it.`);
+  } else if (scope === "private" && person && person.hasEmail === false) {
     parts.push(`${person.name} has no email address, so this reminder would reach nobody — add one, or send it to everyone.`);
   } else {
     parts.push("Emailed ahead of the due date.");
   }
   return parts.join(" ");
+}
+
+/**
+ * Open a new appointment that follows on from `src`. It copies the title and
+ * person, so it starts with the same audience and reminder too. Showing it to
+ * more people is a choice made in the form. The audience is read again first,
+ * because this page may have loaded before it was narrowed.
+ */
+async function scheduleFollowUp(src) {
+  const from = modalEl;
+  let current = src;
+  if (DB) {
+    try { current = await readAudience(src.id); }
+    catch (e) { showError(failText(e, "Couldn’t check who can see this appointment — try again.")); return; }
+    if (!current) { showError("That appointment was deleted or became private somewhere else. Reload to see what's there now."); return; }
+  }
+  if (modalEl !== from) return; // closed, or another form opened, while it was checking
+  openEditor(null, {
+    person_id: src.person_id,
+    kind: src.kind,
+    title: `${src.title} — follow-up`,
+    interval_months: null,
+    next_due_date: "",
+    audience: audienceOf(current),
+    remind_scope: src.remind_scope,
+  });
 }
 
 function openVisitLogger(apptId) {
@@ -1135,14 +1232,7 @@ document.addEventListener("click", (e) => {
     // the cadence keeps its own rhythm ("dental every six months") while the
     // recheck the provider asked for lives and dies on its own.
     const src = appointments.find((a) => a.id === t.getAttribute("data-followup"));
-    if (!src) return;
-    openEditor(null, {
-      person_id: src.person_id,
-      kind: src.kind,
-      title: `${src.title} — follow-up`,
-      interval_months: null,
-      next_due_date: "",
-    });
+    if (src) scheduleFollowUp(src);
     return;
   }
 });

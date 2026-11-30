@@ -497,6 +497,524 @@
           }
         }
       ]
+    },
+    {
+      "name": "an adults-only appointment and its visits are shared by the adults and hidden from guests and children, even the child it is for",
+      "members": {
+        "parent_a": "adult",
+        "parent_b": "adult",
+        "kid": "child",
+        "visitor": "guest"
+      },
+      "granted": [
+        "visitor"
+      ],
+      "steps": [
+        {
+          "action": "db",
+          "as": "parent_a",
+          "sql": "INSERT INTO app_appointments__appointments (id, person_id, kind, title, interval_months, next_due_date, lead_days, remind, remind_scope, visibility, adults_share, status, created_by, created_at, updated_at) VALUES ('p-adults', ?, 'therapy', ?, 1, '2030-03-14', 26, 1, 'household', 'private', 1, 'active', ?, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
+          "params": [
+            "{{kid}}",
+            "Therapy",
+            "{{parent_a}}"
+          ],
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "action": "db",
+          "as": "parent_a",
+          "sql": "INSERT INTO app_appointments__visits (id, appointment_id, visit_date, logged_by, outcome, notes, created_at) VALUES ('v-adults', 'p-adults', '2026-02-01', ?, 'Going well', '', '2026-02-01T00:00:00.000Z')",
+          "params": [
+            "{{parent_a}}"
+          ],
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "action": "db",
+          "as": "parent_a",
+          "sql": "SELECT id FROM app_appointments__appointments WHERE id = 'p-adults'",
+          "expect": {
+            "status": 200,
+            "rowCount": 1
+          }
+        },
+        {
+          "action": "db",
+          "as": "parent_b",
+          "sql": "SELECT id FROM app_appointments__appointments WHERE id = 'p-adults'",
+          "expect": {
+            "status": 200,
+            "rowCount": 1
+          }
+        },
+        {
+          "action": "db",
+          "as": "kid",
+          "sql": "SELECT id FROM app_appointments__appointments WHERE id = 'p-adults'",
+          "expect": {
+            "status": 200,
+            "rowCount": 0
+          }
+        },
+        {
+          "action": "db",
+          "as": "visitor",
+          "sql": "SELECT id FROM app_appointments__appointments WHERE id = 'p-adults'",
+          "expect": {
+            "status": 200,
+            "rowCount": 0
+          }
+        },
+        {
+          "action": "db",
+          "as": "parent_b",
+          "sql": "SELECT id FROM app_appointments__visits WHERE id = 'v-adults'",
+          "expect": {
+            "status": 200,
+            "rowCount": 1
+          }
+        },
+        {
+          "action": "db",
+          "as": "kid",
+          "sql": "SELECT id FROM app_appointments__visits WHERE id = 'v-adults'",
+          "expect": {
+            "status": 200,
+            "rowCount": 0
+          }
+        },
+        {
+          "action": "db",
+          "as": "visitor",
+          "sql": "SELECT id FROM app_appointments__visits WHERE id = 'v-adults'",
+          "expect": {
+            "status": 200,
+            "rowCount": 0
+          }
+        },
+        {
+          "action": "db",
+          "as": "parent_b",
+          "sql": "UPDATE app_appointments__appointments SET kind = 'specialist' WHERE id = 'p-adults'",
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "action": "db",
+          "as": "parent_a",
+          "sql": "SELECT kind FROM app_appointments__appointments WHERE id = 'p-adults'",
+          "expect": {
+            "status": 200,
+            "rowCount": 1,
+            "rowsContain": [
+              {
+                "kind": "specialist"
+              }
+            ]
+          }
+        },
+        {
+          "action": "db",
+          "as": "parent_a",
+          "sql": "INSERT INTO app_appointments__appointments (id, person_id, kind, title, interval_months, next_due_date, lead_days, remind, remind_scope, visibility, status, created_by, created_at, updated_at) VALUES ('p-guest-sees', ?, 'wellchild', 'Well-child visit', 12, '2030-05-02', 30, 1, 'household', 'household', 'active', ?, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
+          "params": [
+            "{{kid}}",
+            "{{parent_a}}"
+          ],
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "action": "db",
+          "as": "visitor",
+          "sql": "SELECT id FROM app_appointments__appointments",
+          "expect": {
+            "status": 200,
+            "rowCount": 1,
+            "rowsContain": [
+              {
+                "id": "p-guest-sees"
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "only the adult who added an appointment can share it with the other adults, and nobody can write its audience",
+      "members": {
+        "parent_a": "adult",
+        "parent_b": "adult",
+        "kid": "child"
+      },
+      "steps": [
+        {
+          "action": "db",
+          "as": "parent_a",
+          "sql": "INSERT INTO app_appointments__appointments (id, person_id, kind, title, interval_months, next_due_date, lead_days, remind, remind_scope, visibility, adults_share, status, created_by, created_at, updated_at) VALUES ('p-only-me', ?, 'therapy', ?, 1, '2030-03-14', 26, 1, 'household', 'private', 0, 'active', ?, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
+          "params": [
+            "{{parent_a}}",
+            "Referral",
+            "{{parent_a}}"
+          ],
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "action": "db",
+          "as": "parent_b",
+          "sql": "UPDATE app_appointments__appointments SET adults_share = 1 WHERE id = 'p-only-me'",
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "action": "db",
+          "as": "parent_b",
+          "sql": "SELECT id FROM app_appointments__appointments WHERE id = 'p-only-me'",
+          "expect": {
+            "status": 200,
+            "rowCount": 0
+          }
+        },
+        {
+          "action": "db",
+          "as": "parent_a",
+          "sql": "SELECT audience FROM app_appointments__appointments WHERE id = 'p-only-me'",
+          "expect": {
+            "status": 200,
+            "rowCount": 1,
+            "rowsContain": [
+              {
+                "audience": "private"
+              }
+            ]
+          }
+        },
+        {
+          "action": "db",
+          "as": "parent_a",
+          "sql": "INSERT INTO app_appointments__appointments (id, person_id, kind, title, interval_months, next_due_date, lead_days, remind, remind_scope, visibility, adults_share, status, created_by, created_at, updated_at) VALUES ('p-shared-adults', ?, 'therapy', ?, 1, '2030-03-14', 26, 1, 'household', 'private', 1, 'active', ?, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
+          "params": [
+            "{{kid}}",
+            "Therapy",
+            "{{parent_a}}"
+          ],
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "action": "db",
+          "as": "parent_b",
+          "sql": "UPDATE app_appointments__appointments SET adults_share = 0 WHERE id = 'p-shared-adults'",
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "action": "db",
+          "as": "parent_b",
+          "sql": "UPDATE app_appointments__appointments SET visibility = 'household' WHERE id = 'p-shared-adults'",
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "action": "db",
+          "as": "parent_b",
+          "sql": "SELECT audience FROM app_appointments__appointments WHERE id = 'p-shared-adults'",
+          "expect": {
+            "status": 200,
+            "rowCount": 1,
+            "rowsContain": [
+              {
+                "audience": "adults"
+              }
+            ]
+          }
+        },
+        {
+          "action": "db",
+          "as": "kid",
+          "sql": "SELECT id FROM app_appointments__appointments WHERE id = 'p-shared-adults'",
+          "expect": {
+            "status": 200,
+            "rowCount": 0
+          }
+        },
+        {
+          "action": "db",
+          "as": "parent_a",
+          "sql": "UPDATE app_appointments__appointments SET audience = 'household' WHERE id = 'p-shared-adults'",
+          "expect": {
+            "status": 403
+          }
+        },
+        {
+          "action": "db",
+          "as": "parent_a",
+          "sql": "SELECT audience FROM app_appointments__appointments WHERE id = 'p-shared-adults'",
+          "expect": {
+            "status": 200,
+            "rowCount": 1,
+            "rowsContain": [
+              {
+                "audience": "adults"
+              }
+            ]
+          }
+        },
+        {
+          "action": "db",
+          "as": "parent_a",
+          "sql": "UPDATE app_appointments__appointments SET visibility = 'private', adults_share = 0 WHERE id = 'p-shared-adults'",
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "action": "db",
+          "as": "parent_b",
+          "sql": "SELECT id FROM app_appointments__appointments WHERE id = 'p-shared-adults'",
+          "expect": {
+            "status": 200,
+            "rowCount": 0
+          }
+        },
+        {
+          "action": "db",
+          "as": "parent_a",
+          "sql": "SELECT id FROM app_appointments__appointments WHERE id = 'p-shared-adults'",
+          "expect": {
+            "status": 200,
+            "rowCount": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "a page still open on the old version keeps its meaning: what it saves as private stays private",
+      "members": {
+        "parent_a": "adult",
+        "parent_b": "adult",
+        "kid": "child"
+      },
+      "steps": [
+        {
+          "action": "db",
+          "as": "parent_a",
+          "sql": "INSERT INTO app_appointments__appointments (id, person_id, kind, title, interval_months, next_due_date, lead_days, remind, remind_scope, visibility, status, created_by, created_at, updated_at) VALUES ('p-old', ?, 'dental', ?, 6, '2030-03-14', 30, 1, 'household', 'household', 'active', ?, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
+          "params": [
+            "{{kid}}",
+            "Dentist",
+            "{{parent_a}}"
+          ],
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "action": "db",
+          "as": "kid",
+          "sql": "SELECT id FROM app_appointments__appointments WHERE id = 'p-old'",
+          "expect": {
+            "status": 200,
+            "rowCount": 1
+          }
+        },
+        {
+          "action": "db",
+          "as": "parent_a",
+          "sql": "UPDATE app_appointments__appointments SET visibility = 'private' WHERE id = 'p-old'",
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "action": "db",
+          "as": "parent_a",
+          "sql": "SELECT audience FROM app_appointments__appointments WHERE id = 'p-old'",
+          "expect": {
+            "status": 200,
+            "rowCount": 1,
+            "rowsContain": [
+              {
+                "audience": "private"
+              }
+            ]
+          }
+        },
+        {
+          "action": "db",
+          "as": "parent_b",
+          "sql": "SELECT id FROM app_appointments__appointments WHERE id = 'p-old'",
+          "expect": {
+            "status": 200,
+            "rowCount": 0
+          }
+        },
+        {
+          "action": "db",
+          "as": "kid",
+          "sql": "SELECT id FROM app_appointments__appointments WHERE id = 'p-old'",
+          "expect": {
+            "status": 200,
+            "rowCount": 0
+          }
+        },
+        {
+          "action": "db",
+          "as": "parent_a",
+          "sql": "INSERT INTO app_appointments__appointments (id, person_id, kind, title, interval_months, next_due_date, lead_days, remind, remind_scope, visibility, status, created_by, created_at, updated_at) VALUES ('p-old-private', ?, 'dental', ?, 6, '2030-03-14', 30, 1, 'household', 'private', 'active', ?, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
+          "params": [
+            "{{parent_a}}",
+            "Referral",
+            "{{parent_a}}"
+          ],
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "action": "db",
+          "as": "parent_b",
+          "sql": "SELECT id FROM app_appointments__appointments WHERE id = 'p-old-private'",
+          "expect": {
+            "status": 200,
+            "rowCount": 0
+          }
+        },
+        {
+          "action": "db",
+          "as": "kid",
+          "sql": "SELECT id FROM app_appointments__appointments WHERE id = 'p-old-private'",
+          "expect": {
+            "status": 200,
+            "rowCount": 0
+          }
+        }
+      ]
+    },
+    {
+      "name": "the booking reminder is off while a slot is booked, and the household's own choice comes back when it is cleared",
+      "members": {
+        "parent": "adult"
+      },
+      "steps": [
+        {
+          "action": "db",
+          "as": "parent",
+          "sql": "INSERT INTO app_appointments__appointments (id, person_id, kind, title, interval_months, next_due_date, lead_days, remind, remind_scope, visibility, status, created_by, created_at, updated_at) VALUES ('p-book', ?, 'dental', 'Dentist', 6, '2030-03-14', 30, 1, 'household', 'household', 'active', ?, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
+          "params": [
+            "{{parent}}",
+            "{{parent}}"
+          ],
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "action": "db",
+          "as": "parent",
+          "sql": "SELECT remind, remind_to_book FROM app_appointments__appointments WHERE id = 'p-book'",
+          "expect": {
+            "status": 200,
+            "rowCount": 1,
+            "rowsContain": [
+              {
+                "remind": 1,
+                "remind_to_book": 1
+              }
+            ]
+          }
+        },
+        {
+          "action": "db",
+          "as": "parent",
+          "sql": "UPDATE app_appointments__appointments SET scheduled_date = '2030-03-10' WHERE id = 'p-book'",
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "action": "db",
+          "as": "parent",
+          "sql": "SELECT remind, remind_to_book FROM app_appointments__appointments WHERE id = 'p-book'",
+          "expect": {
+            "status": 200,
+            "rowCount": 1,
+            "rowsContain": [
+              {
+                "remind": 1,
+                "remind_to_book": 0
+              }
+            ]
+          }
+        },
+        {
+          "action": "db",
+          "as": "parent",
+          "sql": "UPDATE app_appointments__appointments SET scheduled_date = '' WHERE id = 'p-book'",
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "action": "db",
+          "as": "parent",
+          "sql": "SELECT remind, remind_to_book FROM app_appointments__appointments WHERE id = 'p-book'",
+          "expect": {
+            "status": 200,
+            "rowCount": 1,
+            "rowsContain": [
+              {
+                "remind": 1,
+                "remind_to_book": 1
+              }
+            ]
+          }
+        },
+        {
+          "action": "db",
+          "as": "parent",
+          "sql": "UPDATE app_appointments__appointments SET remind = 0 WHERE id = 'p-book'",
+          "expect": {
+            "status": 200
+          }
+        },
+        {
+          "action": "db",
+          "as": "parent",
+          "sql": "SELECT remind, remind_to_book FROM app_appointments__appointments WHERE id = 'p-book'",
+          "expect": {
+            "status": 200,
+            "rowCount": 1,
+            "rowsContain": [
+              {
+                "remind": 0,
+                "remind_to_book": 0
+              }
+            ]
+          }
+        },
+        {
+          "action": "db",
+          "as": "parent",
+          "sql": "UPDATE app_appointments__appointments SET remind_to_book = 1 WHERE id = 'p-book'",
+          "expect": {
+            "status": 403
+          }
+        }
+      ]
     }
   ]
 }

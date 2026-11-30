@@ -676,6 +676,533 @@
           "as": "parent_a"
         }
       ]
+    },
+    {
+      "name": "an adults-only appointment is hidden from the child it is for, and warns when its reminder would reach nobody",
+      "members": {
+        "parent_a": "adult",
+        "kid": "child"
+      },
+      "steps": [
+        {
+          "action": "open",
+          "as": "parent_a"
+        },
+        {
+          "action": "click",
+          "selector": "[data-testid=\"add-appointment\"]",
+          "as": "parent_a"
+        },
+        {
+          "action": "waitFor",
+          "selector": "[data-testid=\"appt-form\"]",
+          "as": "parent_a"
+        },
+        {
+          "action": "fill",
+          "selector": "[data-testid=\"field-title\"]",
+          "value": "Speech Therapy",
+          "as": "parent_a"
+        },
+        {
+          "action": "select",
+          "selector": "[data-testid=\"field-person\"]",
+          "value": "{{kid}}",
+          "as": "parent_a"
+        },
+        {
+          "action": "fill",
+          "selector": "[data-testid=\"field-due\"]",
+          "value": "2030-06-15",
+          "as": "parent_a"
+        },
+        {
+          "action": "select",
+          "selector": "[data-testid=\"field-visibility\"]",
+          "value": "adults",
+          "as": "parent_a"
+        },
+        {
+          "action": "expectText",
+          "text": "Children and guests can't",
+          "selector": "[data-testid=\"lead-note\"]",
+          "as": "parent_a"
+        },
+        {
+          "action": "expectText",
+          "text": "adults-only appointment publishes nothing",
+          "selector": "[data-testid=\"lead-note\"]",
+          "as": "parent_a"
+        },
+        {
+          "action": "select",
+          "selector": "[data-testid=\"field-scope\"]",
+          "value": "private",
+          "as": "parent_a"
+        },
+        {
+          "action": "expectText",
+          "text": "would reach nobody",
+          "selector": "[data-testid=\"lead-note\"]",
+          "as": "parent_a"
+        },
+        {
+          "action": "select",
+          "selector": "[data-testid=\"field-scope\"]",
+          "value": "household",
+          "as": "parent_a"
+        },
+        {
+          "action": "expectText",
+          "text": "Emailed ahead of the due date",
+          "selector": "[data-testid=\"lead-note\"]",
+          "as": "parent_a"
+        },
+        {
+          "action": "click",
+          "selector": "[data-testid=\"appt-submit\"]",
+          "as": "parent_a"
+        },
+        {
+          "action": "waitFor",
+          "selector": "[data-testid=\"appt-form\"]",
+          "state": "detached",
+          "as": "parent_a"
+        },
+        {
+          "action": "reload",
+          "as": "parent_a"
+        },
+        {
+          "action": "expectVisible",
+          "selector": "[data-testid=\"appt-adults\"]",
+          "as": "parent_a"
+        },
+        {
+          "action": "expectCount",
+          "selector": "[data-testid=\"appt-private\"]",
+          "count": 0,
+          "as": "parent_a"
+        },
+        {
+          "action": "open",
+          "as": "kid"
+        },
+        {
+          "action": "expectCount",
+          "selector": "[data-testid=\"appt-row\"]",
+          "count": 0,
+          "as": "kid"
+        },
+        {
+          "action": "expectNoText",
+          "text": "Speech Therapy",
+          "as": "kid"
+        }
+      ]
+    },
+    {
+      "name": "another adult sees and edits an adults-only appointment without changing who sees it",
+      "members": {
+        "parent_b": "adult",
+        "kid": "child"
+      },
+      "steps": [
+        {
+          "action": "seedRaw",
+          "sql": "INSERT INTO app_appointments__appointments (id, person_id, kind, title, interval_months, next_due_date, lead_days, remind, remind_scope, visibility, adults_share, status, created_by, created_at, updated_at) VALUES ('u-adults', 'seed-person', 'therapy', ?, 1, '2030-06-15', 26, 1, 'household', 'private', 1, 'active', 'seed', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
+          "params": [
+            "Speech Therapy"
+          ]
+        },
+        {
+          "action": "open",
+          "as": "parent_b"
+        },
+        {
+          "action": "expectText",
+          "text": "Speech Therapy",
+          "selector": "[data-testid=\"appt-list\"]",
+          "as": "parent_b"
+        },
+        {
+          "action": "click",
+          "selector": "[data-testid=\"edit-appointment\"]",
+          "as": "parent_b"
+        },
+        {
+          "action": "waitFor",
+          "selector": "[data-testid=\"appt-form\"]",
+          "as": "parent_b"
+        },
+        {
+          "action": "expectText",
+          "text": "Adults only",
+          "selector": "[data-testid=\"visibility-fixed\"]",
+          "as": "parent_b"
+        },
+        {
+          "action": "fill",
+          "selector": "[data-testid=\"field-provider\"]",
+          "value": "Dr. Lee",
+          "as": "parent_b"
+        },
+        {
+          "action": "click",
+          "selector": "[data-testid=\"appt-submit\"]",
+          "as": "parent_b"
+        },
+        {
+          "action": "waitFor",
+          "selector": "[data-testid=\"appt-form\"]",
+          "state": "detached",
+          "as": "parent_b"
+        },
+        {
+          "action": "reload",
+          "as": "parent_b"
+        },
+        {
+          "action": "expectText",
+          "text": "Dr. Lee",
+          "selector": "[data-testid=\"appt-meta\"]",
+          "as": "parent_b"
+        },
+        {
+          "action": "expectVisible",
+          "selector": "[data-testid=\"appt-adults\"]",
+          "as": "parent_b"
+        },
+        {
+          "action": "open",
+          "as": "kid"
+        },
+        {
+          "action": "expectCount",
+          "selector": "[data-testid=\"appt-row\"]",
+          "count": 0,
+          "as": "kid"
+        },
+        {
+          "action": "expectNoText",
+          "text": "Speech Therapy",
+          "as": "kid"
+        }
+      ]
+    },
+    {
+      "name": "saving from a page that still shows an appointment as shared picks up that it is now adults only",
+      "members": {
+        "parent_b": "adult"
+      },
+      "steps": [
+        {
+          "action": "seedRaw",
+          "sql": "INSERT INTO app_appointments__appointments (id, person_id, kind, title, interval_months, next_due_date, lead_days, remind, remind_scope, visibility, adults_share, status, created_by, created_at, updated_at) VALUES ('u-stale-save', 'seed-person', 'therapy', ?, 1, '2030-06-15', 26, 1, 'household', 'household', 0, 'active', 'seed', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
+          "params": [
+            "Speech Therapy"
+          ]
+        },
+        {
+          "action": "open",
+          "as": "parent_b"
+        },
+        {
+          "action": "expectText",
+          "text": "Speech Therapy",
+          "selector": "[data-testid=\"appt-list\"]",
+          "as": "parent_b"
+        },
+        {
+          "action": "expectCount",
+          "selector": "[data-testid=\"appt-adults\"]",
+          "count": 0,
+          "as": "parent_b"
+        },
+        {
+          "action": "seedRaw",
+          "sql": "UPDATE app_appointments__appointments SET visibility = 'private', adults_share = 1 WHERE id = 'u-stale-save'"
+        },
+        {
+          "action": "click",
+          "selector": "[data-testid=\"edit-appointment\"]",
+          "as": "parent_b"
+        },
+        {
+          "action": "waitFor",
+          "selector": "[data-testid=\"appt-form\"]",
+          "as": "parent_b"
+        },
+        {
+          "action": "fill",
+          "selector": "[data-testid=\"field-scheduled-date\"]",
+          "value": "2030-06-10",
+          "as": "parent_b"
+        },
+        {
+          "action": "click",
+          "selector": "[data-testid=\"appt-submit\"]",
+          "as": "parent_b"
+        },
+        {
+          "action": "waitFor",
+          "selector": "[data-testid=\"appt-form\"]",
+          "state": "detached",
+          "as": "parent_b"
+        },
+        {
+          "action": "expectVisible",
+          "selector": "[data-testid=\"appt-adults\"]",
+          "as": "parent_b"
+        },
+        {
+          "action": "expectText",
+          "text": "Booked Jun 10",
+          "selector": "[data-testid=\"appt-booked\"]",
+          "as": "parent_b"
+        }
+      ]
+    },
+    {
+      "name": "logging a visit from a page that still shows an appointment as shared picks up that it is now adults only",
+      "members": {
+        "parent_b": "adult"
+      },
+      "steps": [
+        {
+          "action": "seedRaw",
+          "sql": "INSERT INTO app_appointments__appointments (id, person_id, kind, title, interval_months, next_due_date, lead_days, remind, remind_scope, visibility, adults_share, status, created_by, created_at, updated_at) VALUES ('u-stale-visit', 'seed-person', 'therapy', ?, 1, '2030-06-15', 26, 1, 'household', 'household', 0, 'active', 'seed', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
+          "params": [
+            "Speech Therapy"
+          ]
+        },
+        {
+          "action": "open",
+          "as": "parent_b"
+        },
+        {
+          "action": "expectText",
+          "text": "Speech Therapy",
+          "selector": "[data-testid=\"appt-list\"]",
+          "as": "parent_b"
+        },
+        {
+          "action": "expectCount",
+          "selector": "[data-testid=\"appt-adults\"]",
+          "count": 0,
+          "as": "parent_b"
+        },
+        {
+          "action": "seedRaw",
+          "sql": "UPDATE app_appointments__appointments SET visibility = 'private', adults_share = 1 WHERE id = 'u-stale-visit'"
+        },
+        {
+          "action": "click",
+          "selector": "[data-testid=\"log-visit\"]",
+          "as": "parent_b"
+        },
+        {
+          "action": "waitFor",
+          "selector": "[data-testid=\"visit-form\"]",
+          "as": "parent_b"
+        },
+        {
+          "action": "fill",
+          "selector": "[data-testid=\"field-visit-date\"]",
+          "value": "2026-03-14",
+          "as": "parent_b"
+        },
+        {
+          "action": "click",
+          "selector": "[data-testid=\"visit-submit\"]",
+          "as": "parent_b"
+        },
+        {
+          "action": "waitFor",
+          "selector": "[data-testid=\"visit-form\"]",
+          "state": "detached",
+          "as": "parent_b"
+        },
+        {
+          "action": "expectVisible",
+          "selector": "[data-testid=\"appt-adults\"]",
+          "as": "parent_b"
+        },
+        {
+          "action": "expectText",
+          "text": "last Mar 14",
+          "selector": "[data-testid=\"appt-meta\"]",
+          "as": "parent_b"
+        }
+      ]
+    },
+    {
+      "name": "a follow-up starts with the same audience and reminder as its appointment",
+      "members": {
+        "parent": "adult"
+      },
+      "steps": [
+        {
+          "action": "seedRaw",
+          "sql": "INSERT INTO app_appointments__appointments (id, person_id, kind, title, interval_months, next_due_date, lead_days, remind, remind_scope, visibility, adults_share, status, created_by, created_at, updated_at) VALUES ('u-follow', ?, 'therapy', ?, 1, '2030-06-15', 26, 1, 'private', 'private', 1, 'active', 'seed', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
+          "params": [
+            "{{parent}}",
+            "Speech Therapy"
+          ]
+        },
+        {
+          "action": "open",
+          "as": "parent"
+        },
+        {
+          "action": "click",
+          "selector": "[data-testid=\"log-visit\"]",
+          "as": "parent"
+        },
+        {
+          "action": "waitFor",
+          "selector": "[data-testid=\"visit-form\"]",
+          "as": "parent"
+        },
+        {
+          "action": "click",
+          "selector": "[data-testid=\"follow-up\"]",
+          "as": "parent"
+        },
+        {
+          "action": "waitFor",
+          "selector": "[data-testid=\"appt-form\"]",
+          "as": "parent"
+        },
+        {
+          "action": "expectText",
+          "text": "Children and guests can't",
+          "selector": "[data-testid=\"lead-note\"]",
+          "as": "parent"
+        },
+        {
+          "action": "expectCount",
+          "selector": "[data-testid=\"field-scope\"] option[value=\"private\"][selected]",
+          "count": 1,
+          "as": "parent"
+        },
+        {
+          "action": "click",
+          "selector": "[data-testid=\"appt-submit\"]",
+          "as": "parent"
+        },
+        {
+          "action": "waitFor",
+          "selector": "[data-testid=\"appt-form\"]",
+          "state": "detached",
+          "as": "parent"
+        },
+        {
+          "action": "reload",
+          "as": "parent"
+        },
+        {
+          "action": "expectText",
+          "text": "Speech Therapy \u2014 follow-up",
+          "selector": "[data-testid=\"appt-list\"]",
+          "as": "parent"
+        },
+        {
+          "action": "expectCount",
+          "selector": "[data-testid=\"appt-adults\"]",
+          "count": 2,
+          "as": "parent"
+        }
+      ]
+    },
+    {
+      "name": "a follow-up picks up that its appointment became adults only after the page loaded",
+      "members": {
+        "parent": "adult"
+      },
+      "steps": [
+        {
+          "action": "seedRaw",
+          "sql": "INSERT INTO app_appointments__appointments (id, person_id, kind, title, interval_months, next_due_date, lead_days, remind, remind_scope, visibility, adults_share, status, created_by, created_at, updated_at) VALUES ('u-follow-old', ?, 'therapy', ?, 1, '2030-06-15', 26, 1, 'private', 'household', 0, 'active', 'seed', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')",
+          "params": [
+            "{{parent}}",
+            "Speech Therapy"
+          ]
+        },
+        {
+          "action": "open",
+          "as": "parent"
+        },
+        {
+          "action": "expectText",
+          "text": "Speech Therapy",
+          "selector": "[data-testid=\"appt-list\"]",
+          "as": "parent"
+        },
+        {
+          "action": "seedRaw",
+          "sql": "UPDATE app_appointments__appointments SET visibility = 'private', adults_share = 1 WHERE id = 'u-follow-old'"
+        },
+        {
+          "action": "click",
+          "selector": "[data-testid=\"log-visit\"]",
+          "as": "parent"
+        },
+        {
+          "action": "waitFor",
+          "selector": "[data-testid=\"visit-form\"]",
+          "as": "parent"
+        },
+        {
+          "action": "click",
+          "selector": "[data-testid=\"follow-up\"]",
+          "as": "parent"
+        },
+        {
+          "action": "waitFor",
+          "selector": "[data-testid=\"appt-form\"]",
+          "as": "parent"
+        },
+        {
+          "action": "expectText",
+          "text": "Children and guests can't",
+          "selector": "[data-testid=\"lead-note\"]",
+          "as": "parent"
+        },
+        {
+          "action": "expectCount",
+          "selector": "[data-testid=\"field-scope\"] option[value=\"private\"][selected]",
+          "count": 1,
+          "as": "parent"
+        },
+        {
+          "action": "click",
+          "selector": "[data-testid=\"appt-submit\"]",
+          "as": "parent"
+        },
+        {
+          "action": "waitFor",
+          "selector": "[data-testid=\"appt-form\"]",
+          "state": "detached",
+          "as": "parent"
+        },
+        {
+          "action": "reload",
+          "as": "parent"
+        },
+        {
+          "action": "expectText",
+          "text": "Speech Therapy \u2014 follow-up",
+          "selector": "[data-testid=\"appt-list\"]",
+          "as": "parent"
+        },
+        {
+          "action": "expectCount",
+          "selector": "[data-testid=\"appt-adults\"]",
+          "count": 2,
+          "as": "parent"
+        }
+      ]
     }
   ]
 }

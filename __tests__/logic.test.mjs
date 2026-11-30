@@ -6,6 +6,7 @@ import {
   normalizeIntervalMonths, rollForwardDate, wantsBookingNudge, announcesBooking, isAnnounceable, nudgeRetractionReason, nudgeInputsChanged, bookingChanged,
   reviewTitle, bookingTitle, eventSummary, needsBooking, sortedAppointments,
   lastVisitByAppointment, canManage, canSeeAppointment, canChooseVisibility, writableColumns, searchableFields,
+  audienceOf, audienceColumns, reminderHiddenFromPerson,
 } from "../src/logic.js";
 
 /** The household's "today" as these helpers expect it: a local noon Date. */
@@ -449,7 +450,7 @@ describe("client gates mirror the server", () => {
     const parent = { id: "m-parent", role: "adult" };
     const other = { id: "m-other", role: "adult" };
     const shared = appt({ created_by: "m-parent" });
-    const columns = ["title", "visibility", "notes"];
+    const columns = ["title", "visibility", "adults_share", "notes"];
     expect(writableColumns(columns, shared, parent)).toEqual(columns);
     expect(writableColumns(columns, shared, other)).toEqual(["title", "notes"]);
   });
@@ -461,5 +462,47 @@ describe("search", () => {
     expect(fields).toContain("Bright Smiles");
     expect(fields).toContain("bring the insurance card");
     expect(fields).toContain("Dental cleaning");
+  });
+});
+
+describe("adults only", () => {
+  const parent = { id: "m-parent", role: "adult" };
+  const other = { id: "m-other", role: "adult" };
+  const kid = { id: "m-kid", role: "child" };
+  const guest = { id: "m-guest", role: "guest" };
+  const row = (audience, over = {}) => appt({ ...audienceColumns(audience), created_by: parent.id, person_id: kid.id, ...over });
+
+  it("is stored as a private row, and anything unknown falls back to Only me", () => {
+    expect(audienceColumns("adults")).toEqual({ visibility: "private", adults_share: 1 });
+    expect(audienceColumns("private")).toEqual({ visibility: "private", adults_share: 0 });
+    expect(audienceColumns("household")).toEqual({ visibility: "household", adults_share: 0 });
+    expect(audienceColumns("surprise")).toEqual({ visibility: "private", adults_share: 0 });
+    expect(audienceOf({ visibility: "private" })).toBe("private");
+    // A household row is a household row, whatever the marker says.
+    expect(audienceOf({ visibility: "household", adults_share: 1 })).toBe("household");
+  });
+
+  it("shows the row to every adult, and to no child or guest", () => {
+    expect([parent, other, kid, guest, null].map((m) => canSeeAppointment(row("adults"), m)))
+      .toEqual([true, true, false, false, false]);
+  });
+
+  it("stays off the calendar, and takes down an entry it already has", () => {
+    const shared = row("household", { scheduled_date: "" });
+    const adults = row("adults", { scheduled_date: "" });
+    expect(isAnnounceable(adults)).toBe(false);
+    expect(nudgeRetractionReason(shared, adults)).toBe("private");
+    expect(announcesBooking(row("adults", { scheduled_date: "2030-01-02" }))).toBe(false);
+  });
+
+  it("knows when a reminder for one person would reach nobody", () => {
+    const only = { remind_scope: "private" };
+    expect(reminderHiddenFromPerson(row("adults", only), kid)).toBe(true);
+    expect(reminderHiddenFromPerson(row("adults", only), other)).toBe(false);
+    expect(reminderHiddenFromPerson(row("adults", { remind_scope: "household" }), kid)).toBe(false);
+    expect(reminderHiddenFromPerson(row("household", only), kid)).toBe(false);
+    // "Only me" has the same gap, for anyone but whoever added it.
+    expect(reminderHiddenFromPerson(row("private", only), other)).toBe(true);
+    expect(reminderHiddenFromPerson(row("private", only), parent)).toBe(false);
   });
 });

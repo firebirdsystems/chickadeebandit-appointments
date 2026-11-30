@@ -50,8 +50,26 @@ export const REMIND_SCOPES = [
  *  that is the column the row policy owns (`created_by`); see manifest.json. */
 export const VISIBILITIES = [
   { value: "household", label: "Everyone in the household" },
+  { value: "adults",    label: "Adults only" },
   { value: "private",   label: "Only me" },
 ];
+
+/**
+ * Who can see a row, as one of VISIBILITIES. Mirrors the generated `audience`
+ * column the row policy reads. "Adults only" is stored as a private row with
+ * `adults_share` set (see migrations/002_adults_only.sql), so any check on
+ * `visibility` alone treats it as private.
+ */
+export function audienceOf(appt) {
+  if (appt?.visibility === "household") return "household";
+  return Number(appt?.adults_share) === 1 ? "adults" : "private";
+}
+
+/** The two stored columns for a choice. Anything unknown is "Only me". */
+export function audienceColumns(audience) {
+  if (audience === "household") return { visibility: "household", adults_share: 0 };
+  return { visibility: "private", adults_share: audience === "adults" ? 1 : 0 };
+}
 
 /** Days before a due date that the "time to book" nudge fires when nothing else
  *  is chosen. A month is roughly how far out a routine appointment books. */
@@ -341,6 +359,9 @@ export function rollForwardDate(appt, visitDateIso) {
 /**
  * Whether this row may be ANNOUNCED to other apps at all.
  *
+ * An "Adults only" row is stored as `private`, so everything below covers it:
+ * the calendar entry would show it to the children and guests it is hidden from.
+ *
  * A `private` row may not be, and this is a confidentiality boundary rather
  * than a preference. The only consumer today is the calendar's `create_event`
  * action, which does not set a visibility and therefore lands on the calendar's
@@ -352,9 +373,9 @@ export function rollForwardDate(appt, visitDateIso) {
  *
  * Nothing in the payload can fix that: even a fully redacted entry would still
  * tell the household that this person has an appointment on that day. So the
- * announcement is suppressed entirely, which fails closed. A private row still
- * gets its EMAIL — date_reminders reads `remind_scope`, a separate column, and
- * mails only the person it is for.
+ * announcement is suppressed entirely, which fails closed. A private row can
+ * still get its EMAIL: `remind_scope` picks who it could go to, and the hub
+ * then sends it only to those who can read the row.
  *
  * Widening this needs a `visibility` param on calendar's `create_event`, which
  * is a protocol change to another app and a conversation, not an edit here.
@@ -536,17 +557,28 @@ export function canManage(me) {
  */
 export function canSeeAppointment(appt, me) {
   if (!appt) return false;
-  if (appt.visibility === "household") return true;
+  const audience = audienceOf(appt);
+  if (audience === "household") return true;
+  if (audience === "adults" && isAdult(me)) return true;
   return !!me && appt.created_by === me.id;
+}
+
+/**
+ * Whether a reminder sent only to the person it's for would reach nobody,
+ * because they can't see the appointment. The hub emails only people who can
+ * read the row, and `on_no_recipients: "skip"` sends it to no one else.
+ */
+export function reminderHiddenFromPerson(appt, person) {
+  return appt?.remind_scope === "private" && !!person && !canSeeAppointment(appt, person);
 }
 
 /**
  * Whether this member decides who sees an appointment: the adult who added it,
  * and anyone adding a new one. `private` means "its creator alone", so for
  * anyone else the choice could only hide the row from themselves and the rest
- * of the household. Mirrors `column_write_acls.visibility` (writable_by
- * ["adult_owner"]); the hub drops the whole UPDATE of anyone else who names
- * the column.
+ * of the household. Mirrors `column_write_acls` for `visibility` and
+ * `adults_share` (writable_by ["adult_owner"]); the hub drops the whole UPDATE
+ * of anyone else who names either column.
  */
 export function canChooseVisibility(appt, me) {
   if (!isAdult(me)) return false;
@@ -555,11 +587,11 @@ export function canChooseVisibility(appt, me) {
 
 /**
  * The columns this member's edit of an appointment may name. Naming
- * `visibility` in anyone else's UPDATE makes the hub change no row at all, so
- * their edit leaves it out and what is stored stays.
+ * `visibility` or `adults_share` in anyone else's UPDATE makes the hub change
+ * no row at all, so their edit leaves both out and what is stored stays.
  */
 export function writableColumns(columns, appt, me) {
-  return canChooseVisibility(appt, me) ? columns : columns.filter((c) => c !== "visibility");
+  return canChooseVisibility(appt, me) ? columns : columns.filter((c) => c !== "visibility" && c !== "adults_share");
 }
 
 /**
